@@ -1,0 +1,94 @@
+# ==========================================
+# STEP 1: Environment Setup & Library Installation
+# ==========================================
+print("Setting up environment and installing dependencies...")
+!pip install -q xgboost scikit-learn pandas numpy matplotlib seaborn rpy2
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import classification_report, roc_auc_score, roc_curve
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
+
+print("Libraries loaded successfully!")
+
+# ==========================================
+# STEP 2: Dataset Loading & Python ML Model
+# ==========================================
+import os
+
+dataset_path = 'heart_failure_clinical_records_dataset.csv'
+
+if not os.path.exists(dataset_path):
+  print(
+      f"\n[Warning]: '{dataset_path}' not found! Please upload it to Colab files"
+      ' and rerun.'
+  )
+else:
+  print(f"\n'{dataset_path}' found. Starting Data Pipeline...")
+
+  df = pd.read_csv(dataset_path)
+
+  # Feature Engineering
+  df['creatinine_ejection_ratio'] = df['serum_creatinine'] / (
+      df['ejection_fraction'] + 1e-5
+  )
+
+  X = df.drop(columns=['DEATH_EVENT'])
+  y = df['DEATH_EVENT']
+
+  X_train, X_test, y_train, y_test = train_test_split(
+      X, y, test_size=0.2, random_state=42, stratify=y
+  )
+
+  scaler = StandardScaler()
+  X_train_scaled = scaler.fit_transform(X_train)
+  X_test_scaled = scaler.transform(X_test)
+
+  # XGBoost Model Training
+  print('\nTraining XGBoost Classifier...')
+  xgb_model = XGBClassifier(
+      n_estimators=150,
+      learning_rate=0.05,
+      max_depth=4,
+      random_state=42,
+      eval_metric='logloss',
+  )
+  xgb_model.fit(X_train_scaled, y_train)
+
+  y_pred = xgb_model.predict(X_test_scaled)
+  y_prob = xgb_model.predict_proba(X_test_scaled)[:, 1]
+
+  print('\n--- Python Model Classification Report ---')
+  print(classification_report(y_test, y_pred))
+  print(f'ROC-AUC Score: {roc_auc_score(y_test, y_prob):.4f}')
+
+%%R -i df
+if (!require("survival")) install.packages("survival", repos="http://cran.us.r-project.org")
+library(survival)
+
+colnames(df)[1] <- "age"
+colnames(df)[5] <- "ejection_fraction"
+colnames(df)[6] <- "high_blood_pressure"
+colnames(df)[8] <- "serum_creatinine"
+colnames(df)[9] <- "serum_sodium"
+colnames(df)[12] <- "time"
+colnames(df)[13] <- "death_event"
+
+colnames(df) <- tolower(colnames(df))
+
+df$ef_group <- ifelse(df$ejection_fraction < 35, "Low EF (<35%)", "Normal/High EF")
+df$ef_group <- as.factor(df$ef_group)
+
+km_fit <- survfit(Surv(time, death_event) ~ ef_group, data = df)
+print(summary(km_fit))
+
+cox_model <- coxph(Surv(time, death_event) ~ age + ejection_fraction + serum_creatinine + serum_sodium + high_blood_pressure, data = df)
+print(summary(cox_model))
+
+plot(km_fit, col = c("red", "blue"), lty = 1, lwd = 2, xlab = "Time (Days)", ylab = "Survival Probability", main = "Survival Analysis")
+legend("bottomleft", legend = levels(df$ef_group), col = c("red", "blue"), lty = 1, lwd = 2)
